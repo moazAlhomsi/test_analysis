@@ -1,89 +1,85 @@
+"""Breast cancer classification: three models, one dataset, no hidden numbers."""
+import pandas as pd
 import streamlit as st
-from app1 import logistic_regression, random_forest, naive_bayes
-from streamlit_option_menu import option_menu
-from streamlit_lottie import st_lottie
-import json
 
+from app1 import load_data, logistic_regression, naive_bayes, random_forest
+from ui import hero, inject_theme
 
-st.set_page_config(page_title="Breast Cancer", page_icon="⚕️", layout="wide")
+st.set_page_config(page_title="Breast cancer models", page_icon="◎", layout="wide")
+inject_theme()
 
+x, y, x_train, x_test, y_train, y_test = load_data()
+malignant = int((y == "malignant").sum())
+benign = int((y == "benign").sum())
 
-hide_streamlit_style = """
-            <style>
-            #MainMenu {visibility: hidden;}
-            footer {visibility: hidden;}
-            </style>
-            """
-st.markdown(hide_streamlit_style, unsafe_allow_html=True)
+hero(
+    "Three classifiers, one diagnostic dataset",
+    "Fine-needle aspiration measurements from 569 breast masses, split 70/30 and held fixed at "
+    "seed 42. Each model is scored on the same test set, and the metric that matters is how many "
+    "malignant cases it finds, not overall accuracy.",
+)
 
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Samples", f"{len(x):,}")
+col2.metric("Features", x.shape[1])
+col3.metric("Malignant", f"{malignant}")
+col4.metric("Benign", f"{benign}")
 
+tabs = st.tabs(["Overview", "Logistic regression", "Random forest", "Gaussian NB"])
 
-def lottie(file_path=str):
-    with open(file_path, "r") as f:
-        return json.load(f)
+with tabs[0]:
+    st.markdown("### What is in the data")
+    st.markdown(
+        "Each row describes one cell nucleus: radius, texture, perimeter, area, smoothness and "
+        "five more shape statistics, each reported as a mean, a standard error and a worst value. "
+        "The target is the diagnosis, confirmed by biopsy."
+    )
+    st.markdown(
+        "The split is stratified, so the malignant share is the same in train and test. That "
+        "matters here because a model that predicts benign for everything would still be right "
+        "about 63% of the time."
+    )
 
+    col_a, col_b = st.columns(2)
+    with col_a:
+        st.markdown("#### Class balance")
+        balance = pd.DataFrame(
+            {"diagnosis": ["malignant", "benign"], "count": [malignant, benign]}
+        ).set_index("diagnosis")
+        balance["share"] = (balance["count"] / len(x)).map(lambda v: f"{v:.1%}")
+        st.dataframe(balance, width="stretch")
+    with col_b:
+        st.markdown("#### Split sizes")
+        split = pd.DataFrame(
+            {
+                "set": ["train", "test"],
+                "rows": [len(x_train), len(x_test)],
+                "malignant": [int((y_train == "malignant").sum()), int((y_test == "malignant").sum())],
+            }
+        ).set_index("set")
+        st.dataframe(split, width="stretch")
 
+    with st.expander("Feature list (30)"):
+        st.write(", ".join(x.columns))
 
-st.markdown("""
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-1BmE4kWBq78iYhFldvKuhfTAU6auU8tT94WrHftjDbrCEXSU1oBoqyl2QvZ6jIW3" crossorigin="anonymous">
-""", unsafe_allow_html=True)
+    st.markdown("---")
+    st.caption(
+        "Data: UCI Machine Learning Repository, Breast Cancer Wisconsin (Diagnostic). "
+        "The models are trained when the app starts, not loaded from a pickle, so the version "
+        "of scikit-learn in requirements.txt is the version that produced these numbers."
+    )
 
-
-st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ffccff; font-weight: bold;">Breast Cancer Prediction</h1>""", unsafe_allow_html=True)
-
-lotfile = lottie("cancer.json")
-
-    
-
-navi = option_menu(
-    menu_title="ML Models",
-    options=["Home","Logistic Regression", "Random Forest", "GaussianNB"],
-    icons = ["house","dot", "dot", "dot"],
-    orientation="horizontal")  
-
-if navi == "Home":
-    st.write("""""")
-    col1, col2 = st.columns(2)
-    with col1:
-        st_lottie(
-                lotfile,
-                speed=1,
-                loop=True,
-                reverse=False,
-                quality="low",
-                height=500,
-                width=900,
-                key=None
-            )
-    with col2:
-        st.write("""
-___________________________________________________________________________________________________________________________________
-
-
-
-## Breast Cancer Overview:
-
-Breast cancer is a type of cancer that affects the breast tissue, and it is the most common cancer among women worldwide. Early detection and treatment are crucial for survival. Some common symptoms of breast cancer include a lump or thickening in the breast or underarm, change in size or shape of the breast, skin dimpling, nipple discharge, and redness or scaling of the nipple or skin (National Cancer Institute, 2021).
-
-The exact cause of breast cancer is unknown, but several risk factors have been identified, including age, family history of breast cancer, exposure to estrogen, genetic mutations, and personal history of breast or ovarian cancer (National Cancer Institute, 2021).
-
-Treatment options for breast cancer depend on the stage and type of cancer, and may include surgery, radiation therapy, chemotherapy, hormonal therapy, and targeted therapy (National Cancer Institute, 2021).
-
-Reference:
-
-National Cancer Institute. (2021). Breast Cancer Treatment (PDQ) - Health Professional Version. Retrieved from https://www.cancer.gov/types/breast/patient/breast-treatment-pdq""")
-
-
- 
-if navi == "Logistic Regression":
+with tabs[1]:
     logistic_regression()
-    
 
-if navi == "Random Forest":
+with tabs[2]:
     random_forest()
 
-
-if navi == "GaussianNB":
+with tabs[3]:
     naive_bayes()
-    
 
+st.markdown("---")
+st.caption(
+    "A high test score on 569 rows is not a clinical result. This app exists to show the "
+    "comparison, not to diagnose anyone."
+)

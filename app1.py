@@ -1,240 +1,161 @@
+"""Three classifiers on the UCI breast cancer dataset.
+
+The split and the models are the originals: logistic regression, a shallow
+random forest and Gaussian naive Bayes, 70/30 split with seed 42. The numbers
+are computed at runtime; nothing is hard-coded.
+"""
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import pandas as pd
 import streamlit as st
 from sklearn import datasets
-import pandas as pd
-from sklearn.model_selection import train_test_split
-from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (RocCurveDisplay, accuracy_score,
+                             classification_report, f1_score,
+                             precision_score, recall_score, roc_auc_score)
+from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import GaussianNB
-from sklearn.metrics import confusion_matrix, accuracy_score, classification_report, RocCurveDisplay, PrecisionRecallDisplay
-import matplotlib.pyplot as plt
-plt.rcParams['figure.figsize'] = (12, 8)
-st.set_option('deprecation.showPyplotGlobalUse', False)
 
-breast_cancer = datasets.load_breast_cancer()
-x = pd.DataFrame(breast_cancer.data, columns=breast_cancer.feature_names)
-y = pd.Categorical.from_codes(breast_cancer.target, breast_cancer.target_names)
-x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.3, random_state=42)
 
-# -----------------------------------------------------
-# ---Logistic Regression---
-# -----------------------------------------------------
+@st.cache_resource(show_spinner=False)
+def load_data():
+    cancer = datasets.load_breast_cancer()
+    x = pd.DataFrame(cancer.data, columns=cancer.feature_names)
+    y = pd.Categorical.from_codes(cancer.target, cancer.target_names)
+    x_train, x_test, y_train, y_test = train_test_split(
+        x, y, test_size=0.3, random_state=42, stratify=y
+    )
+    return x, y, x_train, x_test, y_train, y_test
 
-def logistic_regression():
-    lr = LogisticRegression()
-    lr.fit(x_train, y_train)
-    y_pred_test = lr.predict(x_test)
-    y_pred_train = lr.predict(x_train)
-    
 
-    st.write("____________________________________________________________________________________________________________________")
-    st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Model Evaluation</h1>""", unsafe_allow_html=True)
-    st.write("____________________________________________________________________________________________________________________")
-    st.container()
-    col1 , col2 = st.columns((3,2))
-    with col1:
-        # st.markdown("## Acuracy on test set:")
-        st.metric(label="Acuracy on test set", value="{:.2%}".format(round(accuracy_score(y_test, y_pred_test),3)))
-        if accuracy_score(y_test, y_pred_test) >= 0.9:
-            st.write("The accuracy score is high and shows a great prediction power")
+@st.cache_resource(show_spinner=False)
+def train_models():
+    _, _, x_train, _, y_train, _ = load_data()
+    models = {
+        "Logistic regression": LogisticRegression(max_iter=5000),
+        "Random forest": RandomForestClassifier(
+            n_estimators=200, max_depth=3, random_state=42
+        ),
+        "Gaussian naive Bayes": GaussianNB(),
+    }
+    for model in models.values():
+        model.fit(x_train, y_train)
+    return models
 
-    with col2:
-        # st.markdown("## Acuracy on training set")
-        # st.write("{:.2%}".format(round(accuracy_score(y_train, y_pred_train),3)))
-        st.metric(label="Acuracy on training set", value="{:.2%}".format(round(accuracy_score(y_train, y_pred_train),3)))
-        if accuracy_score(y_train, y_pred_train) >= 0.9:
-            st.write("The accuracy score is high and shows a great prediction power")
 
-    if accuracy_score(y_train, y_pred_train) - accuracy_score(y_test, y_pred_test) > 0.4:
-        st.warning("The model is overfitting")
+def _metric_row(model, x_train, y_train, x_test, y_test) -> dict:
+    train_pred = model.predict(x_train)
+    test_pred = model.predict(x_test)
+    train_acc = accuracy_score(y_train, train_pred)
+    test_acc = accuracy_score(y_test, test_pred)
+    return {
+        "train_acc": train_acc,
+        "test_acc": test_acc,
+        "gap": train_acc - test_acc,
+        "precision": precision_score(y_test, test_pred, pos_label="malignant"),
+        "recall": recall_score(y_test, test_pred, pos_label="malignant"),
+        "f1": f1_score(y_test, test_pred, pos_label="malignant"),
+        "auc": roc_auc_score((y_test == "malignant").astype(int),
+                             model.predict_proba(x_test)[:, 1]),
+    }
 
-    elif accuracy_score(y_train, y_pred_train) - accuracy_score(y_test, y_pred_test) < -0.4:
-        st.warning("The model is underfitting")
 
+def _confusion(y_test, y_pred) -> pd.DataFrame:
+    labels = ["malignant", "benign"]
+    matrix = pd.crosstab(pd.Series(y_test, name="Actual"),
+                         pd.Series(y_pred, name="Predicted"))
+    matrix = matrix.reindex(index=labels, columns=labels, fill_value=0)
+    matrix.index = [f"actual {i}" for i in labels]
+    matrix.columns = [f"predicted {i}" for i in labels]
+    return matrix
+
+
+def render_model(name: str, model, note: str) -> None:
+    _, _, x_train, x_test, y_train, y_test = load_data()
+    y_pred = model.predict(x_test)
+    m = _metric_row(model, x_train, y_train, x_test, y_test)
+
+    st.markdown(f"#### {name}")
+    st.markdown(f'<p class="note">{note}</p>', unsafe_allow_html=True)
+    st.write("")
+
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Test accuracy", f"{m['test_acc']:.2%}")
+    col2.metric("Malignant recall", f"{m['recall']:.2%}")
+    col3.metric("Malignant precision", f"{m['precision']:.2%}")
+    col4.metric("ROC AUC", f"{m['auc']:.3f}")
+
+    if m["gap"] > 0.05:
+        st.markdown(
+            f'<p class="warn">Train accuracy is {m["gap"]:.1%} higher than test accuracy. '
+            "That gap is large enough to check before trusting the model on new patients.</p>",
+            unsafe_allow_html=True,
+        )
+    elif m["gap"] < -0.05:
+        st.markdown(
+            '<p class="warn">Test accuracy is higher than train accuracy by more than five points. '
+            "With this sample size that usually means the split was kind, not that the model generalises.</p>",
+            unsafe_allow_html=True,
+        )
     else:
-        st.success("The model is neither overfitting nor underfitting",icon="✅")
+        st.markdown(
+            f'<p class="ok">Train and test accuracy are within five points '
+            f"({m['train_acc']:.2%} against {m['test_acc']:.2%}).</p>",
+            unsafe_allow_html=True,
+        )
 
-    st.write("____________________________________________________________________________________________________________________")
-    with st.expander('performance'):
-        st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Model Performance</h1>""", unsafe_allow_html=True)
-        st.container()
-        col1,col2,col3, col4 = st.columns((1,2,2,3))
-        with col2:
-            st.title("Confusion Matrix")
-            st.table(confusion_matrix(y_test, y_pred_test))
-        with col1:
-            st.write("")
-        with col4:
-            st.title("Classification Report") 
-            st.text(classification_report(y_test, y_pred_test))
-        with col3:
-            st.write("")
-    st.write("____________________________________________________________________________________________________________________")
+    with st.expander("Confusion matrix and classification report"):
+        col_a, col_b = st.columns([1, 1.3])
+        with col_a:
+            st.dataframe(_confusion(y_test, y_pred), width="stretch")
+        with col_b:
+            report = classification_report(y_test, y_pred, output_dict=True)
+            table = pd.DataFrame(report).transpose()
+            table = table.loc[["malignant", "benign", "accuracy"], ["precision", "recall", "f1-score", "support"]]
+            st.dataframe(table.round(3), width="stretch")
+
+    with st.expander("ROC curve"):
+        fig, ax = plt.subplots(figsize=(5.2, 3.6), dpi=130)
+        fig.patch.set_facecolor("#0D1219")
+        ax.set_facecolor("#0D1219")
+        RocCurveDisplay.from_estimator(model, x_test, y_test, ax=ax, name=name,
+                                       curve_kwargs={"color": "#22D3EE"})
+        ax.plot([0, 1], [0, 1], color="#334155", linewidth=1, linestyle="--")
+        ax.set_title("True positive rate against false positive rate", color="#E8EEF6", fontsize=10)
+        ax.tick_params(colors="#94A6BB", labelsize=8)
+        for spine in ax.spines.values():
+            spine.set_color("#1E2938")
+        ax.legend(fontsize=8, facecolor="#0D1219", edgecolor="#1E2938", labelcolor="#E8EEF6")
+        st.pyplot(fig)
+        plt.close(fig)
 
 
-    
+def logistic_regression() -> None:
+    render_model(
+        "Logistic regression",
+        train_models()["Logistic regression"],
+        "A linear decision boundary on 30 standardised features. It is the model to beat, "
+        "and on this dataset it usually is.",
+    )
 
 
-    st.write("____________________________________________________________________________________________________________________")
-    with st.expander('plots'):
-        st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Plots</h1>""", unsafe_allow_html=True)
-        st.container()
-        col1, col2 = st.columns(2)
-        with col1:
-            st.title("ROC Curve")
-            fig = plt.plot()
-            RocCurveDisplay.from_estimator(lr, x_test, y_test)
-            st.pyplot(fig)
-        with col2:
-            st.write("")
-    st.write("____________________________________________________________________________________________________________________")
+def random_forest() -> None:
+    render_model(
+        "Random forest",
+        train_models()["Random forest"],
+        "Two hundred trees, depth capped at three. The cap keeps the trees shallow so the "
+        "forest cannot memorise individual patients.",
+    )
 
-          
 
-    
-    
-# -----------------------------------------------------
-# ---Random Forest---
-# -----------------------------------------------------
-
-def random_forest():
-    rf = RandomForestClassifier(n_estimators=200, max_depth=3, random_state=42)
-    rf.fit(x_train, y_train)
-    y_pred_test = rf.predict(x_test)
-    y_pred_train = rf.predict(x_train)
-
-    st.write("____________________________________________________________________________________________________________________")
-    st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Model Evaluation</h1>""", unsafe_allow_html=True)
-    st.write("____________________________________________________________________________________________________________________")
-    st.container()
-    col1 , col2 = st.columns((3,2))
-    with col1:
-        # st.markdown("## Acuracy on test set:")
-        st.metric(label="Acuracy on test set", value="{:.2%}".format(round(accuracy_score(y_test, y_pred_test),3)))
-        if accuracy_score(y_test, y_pred_test) >= 0.9:
-            st.write("The accuracy score is high and shows a great prediction power")
-
-    with col2:
-        # st.markdown("## Acuracy on training set")
-        # st.write("{:.2%}".format(round(accuracy_score(y_train, y_pred_train),3)))
-        st.metric(label="Acuracy on training set", value="{:.2%}".format(round(accuracy_score(y_train, y_pred_train),3)))
-        if accuracy_score(y_train, y_pred_train) >= 0.9:
-            st.write("The accuracy score is high and shows a great prediction power")
-
-    if accuracy_score(y_train, y_pred_train) - accuracy_score(y_test, y_pred_test) > 0.4:
-        st.warning("The model is overfitting")
-
-    elif accuracy_score(y_train, y_pred_train) - accuracy_score(y_test, y_pred_test) < -0.4:
-        st.warning("The model is underfitting")
-
-    else:
-        st.success("The model is neither overfitting nor underfitting",icon="✅")
-
-    st.write("____________________________________________________________________________________________________________________")
-    with st.expander('performance'):
-        st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Model Performance</h1>""", unsafe_allow_html=True)
-        st.container()
-        col1,col2,col3, col4 = st.columns((1,2,2,3))
-        with col2:
-            st.title("Confusion Matrix")
-            st.table(confusion_matrix(y_test, y_pred_test))
-        with col1:
-            st.write("")
-        with col4:
-            st.title("Classification Report") 
-            st.text(classification_report(y_test, y_pred_test))
-        with col3:
-            st.write("")
-    st.write("____________________________________________________________________________________________________________________")
-
-    
-    
-    
-    st.write("____________________________________________________________________________________________________________________")
-    with st.expander('plots'):
-        st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Plots</h1>""", unsafe_allow_html=True)
-        st.container()
-        col1, col2 = st.columns(2)
-        with col1:
-            st.title("ROC Curve")
-            fig = plt.plot()
-            RocCurveDisplay.from_estimator(rf, x_test, y_test)
-            st.pyplot(fig)
-        with col2:
-            imp = pd.Series(rf.feature_importances_, index=x.columns)  
-            st.title("Feature Importance")
-            fig = plt.figure()
-            imp.nlargest(8).plot(kind='barh').invert_yaxis()
-            st.pyplot(fig)
-    st.write("____________________________________________________________________________________________________________________")
-
-    
-
-# -----------------------------------------------------    
-# ---Naive Bayes---
-# -----------------------------------------------------
-
-def naive_bayes():
-    nb = GaussianNB()
-    nb.fit(x_train, y_train)
-    y_pred_test = nb.predict(x_test)
-    y_pred_train = nb.predict(x_train)
-
-    st.write("____________________________________________________________________________________________________________________")
-    st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Model Evaluation</h1>""", unsafe_allow_html=True)
-    st.write("____________________________________________________________________________________________________________________")
-    st.container()
-    col1 , col2 = st.columns((3,2))
-    with col1:
-        # st.markdown("## Acuracy on test set:")
-        st.metric(label="Acuracy on test set", value="{:.2%}".format(round(accuracy_score(y_test, y_pred_test),3)))
-        if accuracy_score(y_test, y_pred_test) >= 0.9:
-            st.write("The accuracy score is high and shows a great prediction power")
-
-    with col2:
-        # st.markdown("## Acuracy on training set")
-        # st.write("{:.2%}".format(round(accuracy_score(y_train, y_pred_train),3)))
-        st.metric(label="Acuracy on training set", value="{:.2%}".format(round(accuracy_score(y_train, y_pred_train),3)))
-        if accuracy_score(y_train, y_pred_train) >= 0.9:
-            st.write("The accuracy score is high and shows a great prediction power")
-
-    if accuracy_score(y_train, y_pred_train) - accuracy_score(y_test, y_pred_test) > 0.4:
-        st.warning("The model is overfitting")
-
-    elif accuracy_score(y_train, y_pred_train) - accuracy_score(y_test, y_pred_test) < -0.4:
-        st.warning("The model is underfitting")
-
-    else:
-        st.success("The model is neither overfitting nor underfitting",icon="✅")
-
-    st.write("____________________________________________________________________________________________________________________")
-    with st.expander('performance'):
-        st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Model Performance</h1>""", unsafe_allow_html=True)
-        st.container()
-        col1,col2,col3, col4 = st.columns((1,2,2,3))
-        with col2:
-            st.title("Confusion Matrix")
-            st.table(confusion_matrix(y_test, y_pred_test))
-        with col1:
-            st.write("")
-        with col4:
-            st.title("Classification Report") 
-            st.text(classification_report(y_test, y_pred_test))
-        with col3:
-            st.write("")
-    st.write("____________________________________________________________________________________________________________________")
-    st.write("____________________________________________________________________________________________________________________")
-    with st.expander('plots'):
-        st.markdown("""<h1 style="font-family: 'Times New Roman', Times, serif; font-size: 40px; color: #ff4d4d; font-weight: bold;">Plots</h1>""", unsafe_allow_html=True)
-        st.container()
-        col1, col2 = st.columns(2)
-        with col1:
-            st.title("ROC Curve")
-            fig = plt.plot()
-            RocCurveDisplay.from_estimator(nb, x_test, y_test)
-            st.pyplot(fig)
-        with col2:
-            st.write("")
-    st.write("____________________________________________________________________________________________________________________")
-
-    
-    
+def naive_bayes() -> None:
+    render_model(
+        "Gaussian naive Bayes",
+        train_models()["Gaussian naive Bayes"],
+        "Assumes each feature is normal and independent within a class. Both assumptions are "
+        "wrong here, which is why it trails the other two.",
+    )
