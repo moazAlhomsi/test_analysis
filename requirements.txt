@@ -1,4 +1,6 @@
 streamlit==1.68.0
 pandas==2.3.3
 scikit-learn==1.7.2
-matplotlib==3.10.7
+scipy==1.16.2
+statsmodels==0.14.6
+altair==6.3.0
