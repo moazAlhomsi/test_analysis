@@ -2,7 +2,7 @@
 
 Three classifiers on the UCI breast cancer dataset: logistic regression, a shallow random
 forest and Gaussian naive Bayes. The 70/30 split is stratified and fixed at seed 42, so every
-model is scored on the same 143 held-out samples.
+model is scored on the same 171 held-out samples.
 
 The metrics that matter are on the page: malignant recall, malignant precision and ROC AUC.
 Overall accuracy is reported too, but a model that calls every mass benign would score about

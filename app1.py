@@ -64,6 +64,25 @@ def _metric_row(model, x_train, y_train, x_test, y_test) -> dict:
     }
 
 
+def compare_models() -> pd.DataFrame:
+    """One row per model, scored on the same held-out split."""
+    _, _, x_train, x_test, y_train, y_test = load_data()
+    rows = []
+    for name, model in train_models().items():
+        m = _metric_row(model, x_train, y_train, x_test, y_test)
+        rows.append(
+            {
+                "model": name,
+                "test accuracy": m["test_acc"],
+                "malignant recall": m["recall"],
+                "malignant precision": m["precision"],
+                "roc auc": m["auc"],
+                "train-test gap": m["gap"],
+            }
+        )
+    return pd.DataFrame(rows).set_index("model")
+
+
 def _confusion(y_test, y_pred) -> pd.DataFrame:
     labels = ["malignant", "benign"]
     matrix = pd.crosstab(pd.Series(y_test, name="Actual"),
